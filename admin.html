@@ -11,7 +11,7 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Attendance Admin</title>
-<link rel="stylesheet" href="app.css?v=33">
+<link rel="stylesheet" href="app.css?v=35">
 </head>
 <body>
 
@@ -48,6 +48,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="day" class="on">Daily</button>
     <button data-tab="report">Reports</button>
+    <button data-tab="reg">Register</button>
     <button data-tab="emps">Employees</button>
     <button data-tab="locs">Locations &amp; Settings</button>
   </nav>
@@ -82,6 +83,20 @@
       <button class="btn ghost" id="rep-csv" disabled>Download CSV</button>
     </div>
     <div id="rep-out"><div class="empty">Pick a date range and press Show.</div></div>
+  </div>
+
+  <div class="wrap wide hidden" id="tab-reg">
+    <div class="book-bar">
+      <button class="turn-btn" id="reg-prev" aria-label="Previous month"></button>
+      <div class="month"><input type="month" id="reg-month" aria-label="Month"></div>
+      <button class="turn-btn" id="reg-next" aria-label="Next month"></button>
+      <button class="btn ghost sm" id="reg-sheet">Save to Google Sheet</button>
+      <button class="btn ghost sm" id="reg-print">Print</button>
+    </div>
+    <div class="book-stage" id="reg-stage">
+      <div class="book-page" id="reg-page" tabindex="-1"><div class="empty"><span class="spinner"></span></div></div>
+    </div>
+    <p class="reg-info muted" id="reg-info" aria-live="polite">Tap a box to see that day.</p>
   </div>
 
   <!-- Employees -->
@@ -204,6 +219,7 @@
     </div>
     <label class="switch"><input type="checkbox" id="f-active" checked> Active (can punch)</label>
     <label class="switch"><input type="checkbox" id="f-others"> Can take selfie for other employees (shared phone &amp; group selfie)</label>
+    <label class="switch"><input type="checkbox" id="f-field"> Field staff: can punch from anywhere, outside the factory too (selfie and location are still saved)</label>
     <div id="f-push-row" class="hidden" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <span class="small" id="f-push-status" style="flex:1"></span>
       <button type="button" class="btn sm ghost" id="f-push-test">Send test notification</button>
@@ -270,8 +286,8 @@
   </form>
 </div>
 
-<script src="config.js?v=33"></script>
-<script src="common.js?v=33"></script>
-<script src="admin.js?v=33"></script>
+<script src="config.js?v=35"></script>
+<script src="common.js?v=35"></script>
+<script src="admin.js?v=35"></script>
 </body>
 </html>

@@ -1,10 +1,10 @@
-const VERSION = '2026-10-16.1';
+const VERSION = '2026-12-09.1';
 
 const SH = { EMP: 'Employees', PUNCH: 'Punches', LOC: 'Locations', SET: 'Settings', HOL: 'Holidays', ALERT: 'Alerts', OUT: 'Outside',
   CO: 'Companies', REQ: 'Requests' };
 
 const EMP_COLS = ['EmpID', 'Name', 'PIN', 'Phone', 'Department', 'ShiftStart', 'ShiftEnd',
-  'LunchMinutes', 'GraceMinutes', 'WeeklyOff', 'AllowedLocations', 'Active', 'JoinDate', 'CanPunchOthers', 'FaceData', 'FaceRegistered', 'LunchStart', 'HalfDayOff'];
+  'LunchMinutes', 'GraceMinutes', 'WeeklyOff', 'AllowedLocations', 'Active', 'JoinDate', 'CanPunchOthers', 'FaceData', 'FaceRegistered', 'LunchStart', 'HalfDayOff', 'FieldStaff'];
 const PUNCH_COLS = ['Timestamp', 'WorkDate', 'EmpID', 'Name', 'Action', 'Latitude', 'Longitude',
   'AccuracyM', 'Address', 'Location', 'InsideFence', 'DistanceM', 'PhotoURL', 'PhotoID',
   'ThumbID', 'DeviceTime', 'Device', 'PunchedBy', 'FaceMatch', 'PunchID'];
@@ -131,12 +131,13 @@ function onEdit() {
 }
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Attendance').addItem('Run setup', 'setup').addToUi();
+  SpreadsheetApp.getUi().createMenu('Attendance').addItem('Run setup', 'setup')
+    .addItem('Make register: this month', 'registerThisMonth').addItem('Make register: last month', 'registerLastMonth').addToUi();
 }
 
 function ensureSchema_() {
   const cache = cache_();
-  if (cache.get('schema') === '8') return;
+  if (cache.get('schema') === '9') return;
   const ss = ss_();
   [[SH.EMP, EMP_COLS], [SH.PUNCH, PUNCH_COLS]].forEach(function (x) {
     const sh = ss.getSheetByName(x[0]);
@@ -149,7 +150,7 @@ function ensureSchema_() {
       }
     });
   });
-  cache.put('schema', '8', 21600);
+  cache.put('schema', '9', 21600);
   if (!ss.getSheetByName(SH.OUT)) ensureSheet_(ss, SH.OUT, OUT_COLS, ['ID', 'WorkDate', 'EmpID']);
   if (!ss.getSheetByName(SH.ALERT)) ensureSheet_(ss, SH.ALERT, ALERT_COLS, ['WorkDate', 'EmpID']);
 }
@@ -191,6 +192,9 @@ const ROUTES = {
   reportOutside: reportOutside_,
   adminTestPush: adminTestPush_,
   adminReport: adminReport_,
+  adminRegister: adminRegister_,
+  adminRegisterSheet: adminRegisterSheet_,
+  myRegister: myRegister_,
   adminEmployees: adminEmployees_,
   adminSaveEmployee: adminSaveEmployee_,
   adminLocations: adminLocations_,
@@ -263,7 +267,8 @@ function geocode_(req) {
   const lat = Number(req.lat), lng = Number(req.lng);
   if (!isFinite(lat) || !isFinite(lng)) throw new Error('Bad location');
   const f = fence_(e, lat, lng);
-  return { address: address_(lat, lng), place: f.name || '', inside: f.inside, distance: f.distance, fenced: f.has, enforce: enforceFence_() };
+  return { address: address_(lat, lng), place: f.name || '', inside: f.inside, distance: f.distance, fenced: f.has,
+    enforce: enforceFence_() && !e.field, field: !!e.field };
 }
 
 function resolveTargets_(me, ids) {
@@ -313,7 +318,7 @@ function punch_(req) {
   }
   const fences = targets.map(function (t) { return fence_(t, lat, lng); });
   if (enforceFence_()) {
-    const outside = targets.filter(function (t, i) { return fences[i].has && !fences[i].inside; });
+    const outside = targets.filter(function (t, i) { return fences[i].has && !fences[i].inside && !t.field; });
     if (outside.length) {
       const f = fences[targets.indexOf(outside[0])];
       throw new Error((forOthers ? names_(outside) + (outside.length > 1 ? ' are ' : ' is ') : 'You are ') + f.distance +
@@ -356,7 +361,7 @@ function punch_(req) {
       const f = fences[i];
       return [
         now, txt_(states[i].workDate), txt_(t.id), txt_(t.name), LABEL[type], lat, lng, acc, txt_(address),
-        txt_(f.name), f.has ? (f.inside ? 'Yes' : 'No') : '', f.has ? f.distance : '',
+        txt_(f.name), insideFlag_(t, f), f.has ? f.distance : '',
         file ? file.getUrl() : (req.photoPending ? 'pending' : ''), file ? file.getId() : '', thumbId,
         txt_(String(req.deviceTime || '').slice(0, 40)), txt_(String(req.device || '').slice(0, 150)), txt_(by),
         face.results[i], punchId,
@@ -366,7 +371,7 @@ function punch_(req) {
     sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
     targets.forEach(function (t, i) {
       recent.push({ ts: now, date: states[i].workDate, empId: t.id, name: t.name, action: type, lat: lat, lng: lng, acc: acc,
-        address: address, location: fences[i].name || '', inside: fences[i].has ? (fences[i].inside ? 'Yes' : 'No') : '',
+        address: address, location: fences[i].name || '', inside: insideFlag_(t, fences[i]),
         distance: fences[i].has ? fences[i].distance : '', photoId: file ? file.getId() : '', thumbId: thumbId, by: by,
         face: face.results[i], photoUrl: file ? file.getUrl() : (req.photoPending ? 'pending' : '') });
     });
@@ -393,7 +398,8 @@ function reminderInfo_(e, workDate) {
     shiftEnd: workDate && isHalfDayOff_(e, workDate) && !isWeeklyOff_(e, workDate) && !holidays_()[workDate]
       ? halfShiftEnd_(e) : e.shiftEnd,
     autoLunch: autoLunch_(),
-    fences: locs.map(function (l) { return { name: l.name, lat: l.lat, lng: l.lng, radius: l.radius }; }),
+    fences: e.field ? [] : locs.map(function (l) { return { name: l.name, lat: l.lat, lng: l.lng, radius: l.radius }; }),
+    field: !!e.field,
   };
 }
 
@@ -404,6 +410,7 @@ function defaultLunchStart_() {
 
 function reportAway_(req) {
   const e = authEmp_(req.token);
+  if (e.field) return { field: true };
   const now = new Date();
   const wd = workDate_(e, now);
   const minutes = Math.max(0, Math.round(num_(req.minutes, 0)));
@@ -421,6 +428,7 @@ function reportAway_(req) {
 
 function reportOutside_(req) {
   const e = authEmp_(req.token);
+  if (e.field) return { ok: true, field: true };
   const id = String(req.id || '');
   if (!/^[\w-]{8,64}$/.test(id)) throw new Error('Bad id');
   const now = Date.now();
@@ -570,7 +578,7 @@ function statusFor_(e, given) {
     serverTime: now.getTime(),
     profile: {
       id: e.id, name: e.name, dept: e.dept, shiftStart: e.shiftStart, shiftEnd: e.shiftEnd,
-      lunch: e.lunch, grace: e.grace, weeklyOff: e.weeklyOff, halfDayOff: e.halfDayOff, canPunchOthers: e.canPunch,
+      lunch: e.lunch, grace: e.grace, weeklyOff: e.weeklyOff, halfDayOff: e.halfDayOff, canPunchOthers: e.canPunch, fieldStaff: !!e.field,
       hasFace: !!e.faceData,
     },
     lunchMode: autoLunch_() ? 'AUTO' : 'SELFIE',
@@ -993,6 +1001,172 @@ function adminReport_(req) {
   return buildReport_(from, to, String(req.empId || ''));
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November',
+  'December'];
+const REG_CODE = { 'Present': 'P', 'Working': 'P', 'On Lunch': 'P', 'Half Day': 'HD', 'Absent': 'A', 'Holiday': 'H',
+  'Weekly Off': 'WO', 'No Check-out': 'NC' };
+
+function monthParam_(v) {
+  const s = String(v || '');
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) return s;
+  return fmt_(new Date(), 'yyyy-MM');
+}
+
+function monthShift_(month, n) {
+  const y = +month.slice(0, 4), m = +month.slice(5, 7) - 1 + n;
+  const yy = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12 + 1;
+  return yy + '-' + ('0' + mm).slice(-2);
+}
+
+function registerData_(month, empId) {
+  const from = month + '-01';
+  const n = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
+  const to = month + '-' + ('0' + n).slice(-2);
+  const rep = buildReport_(from, to, empId || '');
+  const hol = holidays_();
+  const today = fmt_(new Date(), 'yyyy-MM-dd');
+  const days = [];
+  for (let i = 1; i <= n; i++) {
+    const d = month + '-' + ('0' + i).slice(-2);
+    days.push({ day: i, date: d, dow: fmt_(dateAt_(d, 720), 'EEE'), holiday: hol[d] || '', today: d === today });
+  }
+  const byKey = {};
+  rep.days.forEach(function (s) { byKey[s.id + '|' + s.date] = s; });
+  const rows = rep.totals.map(function (t) {
+    const tot = { P: 0, HD: 0, A: 0, H: 0, WO: 0, NC: 0, late: 0, field: 0 };
+    const cells = days.map(function (x) {
+      const s = byKey[t.id + '|' + x.date];
+      if (!s) return { c: '' };
+      const c = REG_CODE[s.status] || '';
+      if (c) tot[c]++;
+      if (s.late) tot.late++;
+      if (s.field) tot.field++;
+      const cell = { c: c };
+      if (s.late) cell.late = s.late;
+      if (s.field) cell.field = 1;
+      if (s.offDay && c === 'P') cell.off = 1;
+      if (s.in) cell.in = s.in;
+      if (s.out) cell.out = s.out;
+      if (s.workedMin) cell.w = s.workedMin;
+      if (s.status === 'Working' || s.status === 'On Lunch') cell.now = 1;
+      return cell;
+    });
+    tot.days = tot.P + tot.HD / 2;
+    return { id: t.id, name: t.name, dept: t.dept, cells: cells, totals: tot };
+  });
+  return { month: month, title: MONTHS[+month.slice(5, 7) - 1] + ' ' + month.slice(0, 4), company: settings_().COMPANY_NAME || '',
+    days: days, rows: rows, prev: monthShift_(month, -1), next: monthShift_(month, 1), current: today.slice(0, 7) };
+}
+
+function adminRegister_(req) {
+  authAdmin_(req.token);
+  return registerData_(monthParam_(req.month), '');
+}
+
+function myRegister_(req) {
+  const e = authEmp_(req.token);
+  let month = monthParam_(req.month);
+  const now = fmt_(new Date(), 'yyyy-MM');
+  if (month > now) month = now;
+  const first = e.joinDate ? e.joinDate.slice(0, 7) : '';
+  if (first && month < first) month = first;
+  const r = registerData_(month, e.id);
+  r.first = first;
+  r.row = r.rows[0] || { id: e.id, name: e.name, dept: e.dept, cells: r.days.map(function () { return { c: '' }; }), totals: {} };
+  delete r.rows;
+  return r;
+}
+
+function adminRegisterSheet_(req) {
+  authAdmin_(req.token);
+  return writeRegisterSheet_(monthParam_(req.month));
+}
+
+function registerThisMonth() {
+  CO = null;
+  resetMemo_();
+  const r = writeRegisterSheet_(fmt_(new Date(), 'yyyy-MM'));
+  ss_().setActiveSheet(ss_().getSheetByName(r.sheet));
+}
+
+function registerLastMonth() {
+  CO = null;
+  resetMemo_();
+  const r = writeRegisterSheet_(monthShift_(fmt_(new Date(), 'yyyy-MM'), -1));
+  ss_().setActiveSheet(ss_().getSheetByName(r.sheet));
+}
+
+const REG_STYLE = {
+  P: ['#e7f6ec', '#17663a'], HD: ['#fff3d6', '#8a5300'], A: ['#fdecec', '#a11d1d'], H: ['#e8effd', '#1d4396'],
+  WO: ['#eef1f4', '#5f6b77'], NC: ['#f3e8ff', '#6b21a8'],
+};
+
+function writeRegisterSheet_(month) {
+  const r = registerData_(month, '');
+  const name = 'Register ' + r.title.slice(0, 3) + ' ' + month.slice(0, 4);
+  const ss = ss_();
+  const old = ss.getSheetByName(name);
+  let at = ss.getSheets().length;
+  if (old) {
+    at = ss.getSheets().indexOf(old);
+    ss.deleteSheet(old);
+  }
+  const sh = ss.insertSheet(name, at);
+  const nd = r.days.length, totals = ['P', 'HD', 'A', 'Off', 'NC', 'Days'];
+  const width = 3 + nd + totals.length;
+  const blank = function () { return new Array(width).fill(''); };
+  const head = blank(), dow = blank();
+  head[0] = 'Emp. ID'; head[1] = 'Employee Name'; head[2] = 'Department';
+  dow[0] = 'Year ' + month.slice(0, 4); dow[1] = 'Month: ' + r.title.split(' ')[0]; dow[2] = 'Day';
+  r.days.forEach(function (d, i) { head[3 + i] = d.day; dow[3 + i] = d.dow; });
+  totals.forEach(function (t, i) { head[3 + nd + i] = t; dow[3 + nd + i] = 'Total'; });
+  const title = blank(), sub = blank(), legend = blank();
+  title[0] = r.company || 'Attendance';
+  sub[0] = 'Employee Attendance Register  -  ' + r.title;
+  legend[0] = 'P = Present    HD = Half day    A = Absent    H = Holiday    WO = Weekly off    NC = No check-out    ' +
+    'Orange letter = late    Made ' + fmt_(new Date(), 'dd MMM yyyy HH:mm');
+  const values = [title, sub, legend, head, dow];
+  const bg = [], fc = [], fw = [];
+  const fill = function (b, f, w) { bg.push(new Array(width).fill(b)); fc.push(new Array(width).fill(f)); fw.push(new Array(width).fill(w)); };
+  fill('#0f766e', '#ffffff', 'bold'); fill('#ffffff', '#b91c1c', 'bold'); fill('#ffffff', '#5f6b77', 'normal');
+  fill('#fde2cc', '#14202b', 'bold'); fill('#fde2cc', '#14202b', 'bold');
+  r.days.forEach(function (d, i) {
+    if (d.holiday || /^(sun)$/i.test(d.dow)) { fc[3][3 + i] = '#b91c1c'; fc[4][3 + i] = '#b91c1c'; }
+  });
+  r.rows.forEach(function (row, k) {
+    const v = blank(), b = new Array(width).fill(k % 2 ? '#fbfcfd' : '#ffffff'), f = new Array(width).fill('#14202b');
+    const w = new Array(width).fill('normal');
+    v[0] = "'" + row.id; v[1] = row.name; v[2] = row.dept;
+    row.cells.forEach(function (c, i) {
+      v[3 + i] = c.c;
+      const st = REG_STYLE[c.c];
+      if (st) { b[3 + i] = st[0]; f[3 + i] = st[1]; w[3 + i] = 'bold'; }
+      if (c.late && c.c) f[3 + i] = '#d97706';
+    });
+    const t = row.totals;
+    [t.P, t.HD, t.A, t.H + t.WO, t.NC, t.days].forEach(function (x, i) {
+      v[3 + nd + i] = x; b[3 + nd + i] = '#f4f6f8'; w[3 + nd + i] = 'bold';
+    });
+    values.push(v); bg.push(b); fc.push(f); fw.push(w);
+  });
+  if (!r.rows.length) { const v = blank(); v[0] = 'No employees for this month.'; values.push(v); fill('#ffffff', '#5f6b77', 'normal'); }
+  const all = sh.getRange(1, 1, values.length, width);
+  all.setValues(values).setBackgrounds(bg).setFontColors(fc).setFontWeights(fw)
+    .setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily('Arial').setFontSize(10);
+  sh.getRange(1, 1, 1, width).merge().setFontSize(18).setHorizontalAlignment('center');
+  sh.getRange(2, 1, 1, width).merge().setFontSize(13);
+  sh.getRange(3, 1, 1, width).merge().setFontSize(9);
+  sh.getRange(5, 4, 1, nd).setTextRotation(90);
+  sh.getRange(6, 2, Math.max(1, values.length - 5), 2).setHorizontalAlignment('left');
+  sh.getRange(4, 1, values.length - 3, width).setBorder(true, true, true, true, true, true, '#c9d2da', SpreadsheetApp.BorderStyle.SOLID);
+  sh.setRowHeight(1, 40); sh.setRowHeight(2, 28); sh.setRowHeight(5, 42);
+  sh.setColumnWidth(1, 80); sh.setColumnWidth(2, 170); sh.setColumnWidth(3, 110);
+  sh.setColumnWidths(4, nd, 30); sh.setColumnWidths(4 + nd, totals.length, 44);
+  sh.setFrozenRows(5); sh.setFrozenColumns(2);
+  sh.setTabColor('#0f766e');
+  return { sheet: name, month: month, rows: r.rows.length, url: ss.getUrl() + '#gid=' + sh.getSheetId() };
+}
+
 function adminEmployees_(req) {
   authAdmin_(req.token);
   forgetEmployees_();
@@ -1044,6 +1218,7 @@ function adminSaveEmployee_(req) {
       GraceMinutes: grace, WeeklyOff: txt_(String(x.weeklyOff || '').trim()),
       AllowedLocations: txt_(String(x.locations || '').trim()), Active: x.active === false ? 'No' : 'Yes',
       CanPunchOthers: x.canPunchOthers ? 'Yes' : 'No',
+      FieldStaff: x.fieldStaff ? 'Yes' : 'No',
       JoinDate: txt_(join || (existing ? existing.joinDate : '') || fmt_(new Date(), 'yyyy-MM-dd')),
     };
     const width = sh.getLastColumn();
@@ -1171,6 +1346,7 @@ function buildReport_(from, to, empId) {
       const s = summarize_(e, d, byKey[e.id + '|' + d] || [], now, hol);
       s.id = e.id; s.name = e.name; s.dept = e.dept;
       s.manual = (byKey[e.id + '|' + d] || []).filter(function (p) { return p.manual; }).length;
+      s.field = (byKey[e.id + '|' + d] || []).some(function (p) { return p.inside === 'Field'; });
       s.lunchStart = e.lunchStart || defaultLunchStart_(); s.lunchMin = num_(e.lunch, 0);
       t.manual += s.manual;
       const outs = outByKey[e.id.toUpperCase() + '|' + d] || [];
@@ -1466,6 +1642,11 @@ function fence_(e, lat, lng) {
   return { has: true, inside: best.distance <= best.radius, distance: best.distance, name: best.name };
 }
 
+function insideFlag_(e, f) {
+  if (!f.has) return e.field ? 'Field' : '';
+  return f.inside ? 'Yes' : e.field ? 'Field' : 'No';
+}
+
 function distance_(a, b, c, d) {
   const R = 6371000, r = Math.PI / 180;
   const x = Math.sin((c - a) * r / 2), y = Math.sin((d - b) * r / 2);
@@ -1533,6 +1714,7 @@ function readEmployees_() {
       faceReg: String(g(r, 'FaceRegistered')).trim(),
       lunchStart: hhmm_(g(r, 'LunchStart')),
       halfDayOff: dayName_(g(r, 'HalfDayOff')),
+      field: /^(yes|y|true|1)$/i.test(String(g(r, 'FieldStaff')).trim()),
     });
   }
   return out;

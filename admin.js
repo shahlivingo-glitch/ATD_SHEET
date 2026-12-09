@@ -70,7 +70,7 @@ $('#tabs').addEventListener('click', function (ev) {
   if (!b) return;
   A.tab = b.dataset.tab;
   document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
-  ['day', 'report', 'emps', 'locs'].forEach(function (t) { $('#tab-' + t).classList.toggle('hidden', t !== A.tab); });
+  ['day', 'report', 'reg', 'emps', 'locs'].forEach(function (t) { $('#tab-' + t).classList.toggle('hidden', t !== A.tab); });
   store.set('att_admin_tab', A.tab);
   loadTab();
 });
@@ -78,9 +78,118 @@ $('#tabs').addEventListener('click', function (ev) {
 function loadTab(force) {
   if (A.tab === 'day') return loadDay();
   if (A.tab === 'locs') return loadEmployees().then(loadSettingsForm);
+  if (A.tab === 'reg') return loadRegister(A.regMonth || ymd(Date.now()).slice(0, 7), 0, force);
   if (force || !A.employees.length) loadEmployees(); else renderEmployees();
   if (A.tab === 'report' && force && A.report) runReport();
 }
+
+/* ---------------- register ---------------- */
+
+A.regCache = {};
+$('#reg-prev').innerHTML = ICONS.prev;
+$('#reg-next').innerHTML = ICONS.next;
+
+async function loadRegister(month, dir, force) {
+  if (A.regBusy) return;
+  const cur = ymd(Date.now()).slice(0, 7);
+  if (month > cur) month = cur;
+  A.regBusy = true;
+  $('#reg-prev').disabled = $('#reg-next').disabled = true;
+  try {
+    let r = !force && A.regCache[month];
+    if (!r) {
+      if (!dir) $('#reg-page').innerHTML = '<div class="empty"><span class="spinner"></span></div>';
+      r = await call('adminRegister', { month: month });
+      if (r.month < r.current) A.regCache[r.month] = r;
+    }
+    A.reg = r;
+    A.regMonth = r.month;
+    $('#reg-month').value = r.month;
+    $('#reg-month').max = r.current;
+    bookTurn($('#reg-stage'), $('#reg-page'), registerHtml(r), dir, function () {
+      const sc = $('#reg-page .reg-scroll');
+      const t = $('#reg-page .today');
+      if (sc && t) sc.scrollLeft = Math.max(0, t.offsetLeft - sc.clientWidth / 2);
+    });
+    $('#reg-info').textContent = 'Tap a box to see that day.';
+    if (!A.regCache[r.prev]) call('adminRegister', { month: r.prev }).then(function (x) { A.regCache[x.month] = x; }).catch(function () {});
+  } catch (e) {
+    if (!dir) $('#reg-page').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+    toast(e.message, true);
+  } finally {
+    A.regBusy = false;
+    $('#reg-prev').disabled = false;
+    $('#reg-next').disabled = !A.reg || A.reg.month >= A.reg.current;
+  }
+}
+
+function registerHtml(r) {
+  const head1 = r.days.map(function (d) {
+    const sun = d.dow === 'Sun' || d.holiday;
+    return '<th class="d' + (sun ? ' sun' : '') + (d.today ? ' today' : '') + '" scope="col">' + d.day + '</th>';
+  }).join('');
+  const head2 = r.days.map(function (d) {
+    return '<th class="d' + (d.dow === 'Sun' || d.holiday ? ' sun' : '') + '"' + (d.holiday ? ' title="' + esc(d.holiday) + '"' : '') + '><span class="dow">' + esc(d.dow) + '</span></th>';
+  }).join('');
+  const tots = ['P', 'HD', 'A', 'Off', 'NC', 'Days'];
+  const body = r.rows.map(function (row, ri) {
+    return '<tr><th class="stick" scope="row" title="' + esc(row.id + ' - ' + row.name) + '"><b>' + esc(row.name) + '</b> <span class="muted small">' + esc(row.id) + '</span></th>' +
+      row.cells.map(function (c, i) {
+        const d = r.days[i];
+        const cls = 'd' + (d.dow === 'Sun' ? ' sun' : '') + (d.holiday ? ' hol' : '') + (d.today ? ' today' : '');
+        return '<td class="' + cls + '">' + (c.c ? '<span class="code c-' + c.c + (c.late ? ' late' : '') + (c.field ? ' field' : '') +
+          '" data-r="' + ri + '" data-i="' + i + '" title="' + esc(regCellText(d, c)) + '">' + c.c + '</span>' : '') + '</td>';
+      }).join('') +
+      [row.totals.P, row.totals.HD, row.totals.A, row.totals.H + row.totals.WO, row.totals.NC, row.totals.days].map(function (x, i) {
+        return '<td class="tot' + (i === 5 ? ' days' : '') + '">' + x + '</td>';
+      }).join('') + '</tr>';
+  }).join('');
+  return '<div class="reg-head"><div><div class="co">' + esc(r.company || 'Attendance') + '</div><h2>Attendance Register</h2></div>' +
+    '<div class="mon">' + esc(r.title) + '</div></div>' + regLegend() +
+    (r.rows.length ? '<div class="reg-scroll"><table class="reg"><thead><tr><th class="stick" scope="col">Employee</th>' + head1 +
+      tots.map(function (t) { return '<th class="tot" scope="col">' + t + '</th>'; }).join('') + '</tr><tr><th class="stick muted small">' + esc(r.title) + '</th>' + head2 +
+      tots.map(function () { return '<th class="tot muted small"><span class="dow">Total</span></th>'; }).join('') + '</tr></thead><tbody>' + body + '</tbody></table></div>'
+      : '<div class="empty">No employees for this month.</div>');
+}
+
+$('#reg-prev').addEventListener('click', function () { if (A.reg) loadRegister(A.reg.prev, -1); });
+$('#reg-next').addEventListener('click', function () { if (A.reg && A.reg.month < A.reg.current) loadRegister(A.reg.next, 1); });
+$('#reg-month').addEventListener('change', function () {
+  const m = this.value;
+  if (!m || !A.reg || m === A.reg.month) return;
+  loadRegister(m, m > A.reg.month ? 1 : -1);
+});
+$('#reg-page').addEventListener('click', function (ev) {
+  const c = ev.target.closest('[data-r]');
+  if (!c || !A.reg) return;
+  const row = A.reg.rows[+c.dataset.r], i = +c.dataset.i;
+  $('#reg-info').textContent = row.name + ' - ' + regCellText(A.reg.days[i], row.cells[i]);
+});
+document.addEventListener('keydown', function (ev) {
+  if (A.tab !== 'reg' || /INPUT|SELECT|TEXTAREA/.test(ev.target.tagName) || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  if (!document.querySelectorAll('.modal:not(.hidden)').length) {
+    if (ev.key === 'ArrowLeft') $('#reg-prev').click();
+    if (ev.key === 'ArrowRight' && !$('#reg-next').disabled) $('#reg-next').click();
+  }
+});
+$('#reg-print').addEventListener('click', function () { window.print(); });
+$('#reg-sheet').addEventListener('click', async function () {
+  if (!A.reg) return;
+  const btn = this;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>';
+  try {
+    const r = await call('adminRegisterSheet', { month: A.reg.month });
+    $('#reg-info').innerHTML = 'Saved in the Google Sheet as tab <b>' + esc(r.sheet) + '</b>' +
+      (r.url ? ' · <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Open sheet</a>' : '');
+    toast('Saved to Google Sheet');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Save to Google Sheet';
+  }
+});
 
 /* ---------------- daily board ---------------- */
 
@@ -145,7 +254,8 @@ function renderDay() {
       const p = pick === 'last' ? arr[arr.length - 1] : arr[0];
       if (p && p.thumbId && !(p.thumbId in A.thumbs)) need.push(p.thumbId);
       const th = p && p.thumbId && A.thumbs[p.thumbId] ? ' style="background-image:url(' + A.thumbs[p.thumbId] + ')"' : '';
-      const flag = p && p.inside === 'No' ? ' <span title="Outside location" style="color:var(--out)">!</span>' : '';
+      const flag = p && p.inside === 'No' ? ' <span title="Outside location" style="color:var(--out)">!</span>'
+        : p && p.inside === 'Field' ? ' <span class="pill info" title="Field work: punched outside the factory" style="padding:0 5px;font-size:10px">Field</span>' : '';
       // no photo: blue for a punch the admin added, green for a face-recognition punch,
       // red OUT when the person is absent / not in yet; an empty slot opens "Add missed punch"
       let mark = '', cls = 'th';
@@ -263,7 +373,9 @@ async function openPhoto(p) {
   }
   if (p.thumbId && A.thumbs[p.thumbId]) img.src = A.thumbs[p.thumbId];
   const map = 'https://www.google.com/maps?q=' + p.lat + ',' + p.lng;
-  const fence = p.location
+  const fence = p.inside === 'Field'
+    ? '<span class="pill info">Field work' + (p.location && p.distance !== '' ? ': ' + p.distance + ' m from ' + esc(p.location) : '') + '</span>'
+    : p.location
     ? (p.inside === 'No' ? '<span class="pill bad">Outside: ' + p.distance + ' m from ' + esc(p.location) + '</span>' : '<span class="pill ok">At ' + esc(p.location) + '</span>')
     : '';
   $('#ph-info').innerHTML =
@@ -471,6 +583,7 @@ function renderEmployees() {
   $('#emp-rows').innerHTML = list.length ? list.map(function (e) {
     return '<tr><td>' + esc(e.id) + '</td><td>' + esc(e.name) +
       (e.canPunch ? ' <span class="pill info" title="Can take selfies for other employees">Shared phone</span>' : '') +
+      (e.field ? ' <span class="pill info" title="Can punch from anywhere">Field staff</span>' : '') +
       '</td><td>' + esc(e.dept) + '</td><td>' + fmtHM(e.shiftStart) + ' - ' + fmtHM(e.shiftEnd) +
       '</td><td class="num">' + e.lunch + 'm</td><td class="num">' + e.grace + 'm</td><td>' + esc(e.weeklyOff) +
       (e.halfDayOff ? ' <span class="pill info">½ ' + esc(e.halfDayOff) + '</span>' : '') + '</td><td class="num">' + esc(e.pin) + '</td><td>' +
@@ -520,6 +633,7 @@ function openEmp(e) {
   $('#f-active').checked = e.active;
   $('#f-halfoff').value = e.halfDayOff || '';
   $('#f-others').checked = !!e.canPunch;
+  $('#f-field').checked = !!e.field;
   A.editing = isNew ? null : e.id;
   renderFaceRow();
   $('#f-push-row').classList.toggle('hidden', isNew);
@@ -540,7 +654,7 @@ $('#emp-form').addEventListener('submit', async function (ev) {
       shiftStart: $('#f-start').value, shiftEnd: $('#f-end').value, lunch: $('#f-lunch').value, grace: $('#f-grace').value, joinDate: $('#f-join').value, lunchStart: $('#f-lunchstart').value,
       weeklyOff: Array.prototype.filter.call(document.querySelectorAll('#f-off input'), function (c) { return c.checked; })
         .map(function (c) { return c.value; }).join(', '),
-      active: $('#f-active').checked, canPunchOthers: $('#f-others').checked, halfDayOff: $('#f-halfoff').value,
+      active: $('#f-active').checked, canPunchOthers: $('#f-others').checked, fieldStaff: $('#f-field').checked, halfDayOff: $('#f-halfoff').value,
     } });
     A.employees = r.employees;
     A.locations = r.locations;

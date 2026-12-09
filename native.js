@@ -218,7 +218,8 @@
       parts.push('<b>Reminders on</b>' + (win ? ' · lunch ' + hm(win.start) + '–' + hm(win.end) : r.autoLunch ? ' · automatic lunch' : ' · no lunch time set'));
       let range;
       const nx = d.next || [];
-      if (!(r.fences || []).length) range = 'off: no work location set by the admin';
+      if (r.field) range = 'off: field staff';
+      else if (!(r.fences || []).length) range = 'off: no work location set by the admin';
       else if (W.error) range = W.error;
       else if (W.id !== null) range = trip ? '<b style="color:var(--bad-ink)">you are outside since ' + hm(trip.start) + '</b>' : 'on';
       else if (nx.indexOf('IN') >= 0) range = 'starts after Check In';

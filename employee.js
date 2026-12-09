@@ -26,7 +26,7 @@ const HINTS = {
 };
 
 function show(id) {
-  ['v-login', 'v-home', 'v-camera', 'v-done'].forEach(function (v) { $('#' + v).classList.toggle('hidden', v !== id); });
+  ['v-login', 'v-home', 'v-camera', 'v-done', 'v-register'].forEach(function (v) { $('#' + v).classList.toggle('hidden', v !== id); });
 }
 
 function now() { return Date.now() + S.offset; }
@@ -151,7 +151,7 @@ function renderHome() {
   $('#st-late').textContent = dur(s.late);
 
   $('#timeline').innerHTML = d.punches.length ? d.punches.map(function (x) {
-    const where = x.location ? x.location + (x.inside === 'No' ? ' (outside, ' + x.distance + ' m)' : '') : (x.address || '');
+    const where = x.inside === 'Field' ? 'Field work · ' + (x.address || '') : x.location ? x.location + (x.inside === 'No' ? ' (outside, ' + x.distance + ' m)' : '') : (x.address || '');
     return '<li><span class="dot ' + x.action + '"></span><div style="flex:1;min-width:0"><div><span class="t">' + fmtTime(x.ts) +
       '</span> · ' + esc(x.label) + '</div><div class="muted small">' + esc(where) + '</div></div></li>';
   }).join('') : '<li class="muted small">No punches yet for this shift.</li>';
@@ -502,14 +502,16 @@ function updateGeoUI() {
   } else {
     const p = S.place;
     let fence = '';
-    if (p && p.fenced) {
+    if (p && p.field && !(p.fenced && p.inside)) {
+      fence = '<span class="pill ok">Field work</span>';
+    } else if (p && p.fenced) {
       fence = p.inside
         ? '<span class="pill ok">At ' + esc(p.place) + '</span>'
         : '<span class="pill ' + (p.enforce ? 'bad' : 'warn') + '">' + p.distance + ' m from ' + esc(p.place) + '</span>';
     }
     html = '<div class="row" style="justify-content:space-between"><b>±' + S.fix.acc + ' m GPS</b>' + fence + '</div>' +
       '<div style="margin-top:4px;opacity:.9">' + esc(p && p.address ? p.address : S.fix.lat.toFixed(5) + ', ' + S.fix.lng.toFixed(5)) + '</div>';
-    if (p && p.fenced && !p.inside) {
+    if (p && p.fenced && !p.inside && !p.field) {
       html += p.enforce
         ? '<div class="geo-warn bad">You are outside the work area. Go inside ' + esc(p.place) + ' to punch.</div>'
         : '<div class="geo-warn warn">Outside the work area: this punch will be marked as outside.</div>';
@@ -522,7 +524,7 @@ function updateGeoUI() {
 /** The admin blocks punches outside the work locations, and this person is outside. */
 function outsideBlocked() {
   const p = S.place;
-  return !!(p && p.fenced && !p.inside && p.enforce);
+  return !!(p && p.fenced && !p.inside && p.enforce && !p.field);
 }
 
 $('#btn-shoot').addEventListener('click', capture);
@@ -872,7 +874,8 @@ function drawStamp(ctx, W, H) {
   ctx.font = font(500, u * 0.82);
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
   let geo = f.lat.toFixed(6) + ', ' + f.lng.toFixed(6) + '  ±' + f.acc + 'm';
-  if (p.fenced) geo += '  ·  ' + (p.inside ? p.place : p.distance + 'm from ' + p.place);
+  if (p.field && !(p.fenced && p.inside)) geo += '  ·  Field work';
+  else if (p.fenced) geo += '  ·  ' + (p.inside ? p.place : p.distance + 'm from ' + p.place);
   ctx.fillText(geo, pad, y + u * 0.1, maxW);
   if (byLine) {
     y += lineH;
@@ -1138,4 +1141,95 @@ setInterval(function () { if (!document.hidden && !$('#v-home').classList.contai
   } else {
     show('v-login');
   }
+})();
+
+/* ---------------- my register ---------------- */
+
+const R = { cache: {}, data: null, busy: false };
+$('#reg-icon').innerHTML = ICONS.book;
+$('#reg-back').innerHTML = ICONS.back;
+$('#my-prev').innerHTML = ICONS.prev;
+$('#my-next').innerHTML = ICONS.next;
+
+$('#btn-register').addEventListener('click', function () {
+  show('v-register');
+  window.scrollTo(0, 0);
+  R.cache = {};
+  loadMyRegister('', 0);
+});
+$('#reg-back').addEventListener('click', function () { show('v-home'); });
+
+async function loadMyRegister(month, dir) {
+  if (R.busy) return;
+  R.busy = true;
+  $('#my-prev').disabled = $('#my-next').disabled = true;
+  try {
+    let r = month && R.cache[month];
+    if (!r) {
+      if (!dir) $('#my-page').innerHTML = '<div class="empty"><span class="spinner"></span></div>';
+      r = await api('myRegister', { token: S.token, month: month });
+      if (r.month < r.current) R.cache[r.month] = r;
+    }
+    R.data = r;
+    $('#my-month').textContent = r.title;
+    bookTurn($('#my-stage'), $('#my-page'), myRegisterHtml(r), dir);
+    $('#my-info').textContent = 'Tap a day to see the times. Swipe the page to turn it.';
+    if (!R.cache[r.prev] && !(r.first && r.prev < r.first)) {
+      api('myRegister', { token: S.token, month: r.prev }).then(function (x) { if (x.month < x.current) R.cache[x.month] = x; }).catch(function () {});
+    }
+  } catch (e) {
+    if (e.auth) return logout(e.message);
+    if (!dir) $('#my-page').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+    toast(e.message, true);
+  } finally {
+    R.busy = false;
+    $('#my-prev').disabled = !R.data || (!!R.data.first && R.data.month <= R.data.first);
+    $('#my-next').disabled = !R.data || R.data.month >= R.data.current;
+  }
+}
+
+function myRegisterHtml(r) {
+  const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const lead = names.indexOf(r.days[0].dow);
+  let cells = '';
+  for (let i = 0; i < lead; i++) cells += '<div class="cell empty" aria-hidden="true"></div>';
+  r.days.forEach(function (d, i) {
+    const c = r.row.cells[i] || {};
+    cells += '<button type="button" class="cell' + (d.today ? ' today' : '') + '" data-i="' + i + '" aria-label="' + esc(regCellText(d, c)) + '">' +
+      '<span class="n' + (d.dow === 'Sun' || d.holiday ? ' sun' : '') + '">' + d.day + '</span>' +
+      (c.c ? '<span class="code c-' + c.c + '">' + c.c + '</span>' : '') +
+      (c.late ? '<i class="late" aria-hidden="true"></i>' : '') + (c.field ? '<i class="fld" aria-hidden="true"></i>' : '') + '</button>';
+  });
+  const t = r.row.totals || {};
+  return '<div class="reg-head"><div><div class="co">' + esc(r.company || 'Attendance') + '</div><h2>' + esc(r.row.name || '') + '</h2>' +
+    '<div class="muted small">' + esc(r.row.id || '') + '</div></div><div class="mon">' + esc(r.title) + '</div></div>' +
+    '<div class="cal">' + names.map(function (n) { return '<div class="dn' + (n === 'Sun' ? ' sun' : '') + '">' + n + '</div>'; }).join('') + cells + '</div>' +
+    '<div class="reg-totals">' +
+    '<div><b>' + (t.days || 0) + '</b><span>Days worked</span></div>' +
+    '<div><b>' + (t.P || 0) + '</b><span>Present</span></div>' +
+    '<div><b>' + (t.HD || 0) + '</b><span>Half day</span></div>' +
+    '<div><b>' + (t.A || 0) + '</b><span>Absent</span></div>' +
+    '<div><b>' + (t.late || 0) + '</b><span>Late</span></div>' +
+    '</div>' + regLegend();
+}
+
+$('#my-prev').addEventListener('click', function () { if (R.data) loadMyRegister(R.data.prev, -1); });
+$('#my-next').addEventListener('click', function () { if (R.data && R.data.month < R.data.current) loadMyRegister(R.data.next, 1); });
+$('#my-page').addEventListener('click', function (ev) {
+  const b = ev.target.closest('[data-i]');
+  if (!b || !R.data) return;
+  $('#my-info').textContent = regCellText(R.data.days[+b.dataset.i], R.data.row.cells[+b.dataset.i]);
+});
+(function () {
+  let x0 = null, y0 = 0;
+  const pg = $('#my-stage');
+  pg.addEventListener('touchstart', function (ev) { x0 = ev.touches[0].clientX; y0 = ev.touches[0].clientY; }, { passive: true });
+  pg.addEventListener('touchend', function (ev) {
+    if (x0 === null) return;
+    const dx = ev.changedTouches[0].clientX - x0, dy = ev.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx < 0 && !$('#my-next').disabled) $('#my-next').click();
+    if (dx > 0 && !$('#my-prev').disabled) $('#my-prev').click();
+  }, { passive: true });
 })();

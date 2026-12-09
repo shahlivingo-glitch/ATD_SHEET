@@ -191,6 +191,10 @@ const ICONS = {
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   flip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2Z"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2"/><path d="M14 9v2h2M10 17v-2H8"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2Z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7Z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>',
   pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
 };
 const LABELS = { IN: 'Check In', LUNCH_OUT: 'Lunch Out', LUNCH_IN: 'Lunch In', OUT: 'Check Out' };
@@ -350,3 +354,86 @@ document.addEventListener('DOMContentLoaded', function () {
 
 setupCompanyField();
 setupTrialRequest();
+
+function bookTurn(stage, page, html, dir, after) {
+  if (stage._turn) stage._turn.forEach(function (a) { a.finish(); });
+  stage._turn = null;
+  const still = !dir || !page.animate || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still) {
+    page.innerHTML = html;
+    if (after) after();
+    if (dir && page.animate) page.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+    return;
+  }
+  const oldH = page.offsetHeight;
+  const sx = page.querySelector('.reg-scroll') ? page.querySelector('.reg-scroll').scrollLeft : 0;
+  const leaf = document.createElement('div');
+  leaf.className = 'book-leaf';
+  const front = document.createElement('div');
+  front.className = 'book-page';
+  const back = document.createElement('div');
+  back.className = 'leaf-back';
+  const gloss = document.createElement('div');
+  gloss.className = 'leaf-gloss';
+  leaf.appendChild(front); leaf.appendChild(back); front.appendChild(gloss);
+  const shade = document.createElement('div');
+  shade.className = 'book-shade';
+  const root = document.documentElement;
+  const keepX = root.style.overflowX;
+  root.style.overflowX = 'clip';
+  let frames, glow, shadeFrames;
+  if (dir > 0) {
+    front.insertAdjacentHTML('afterbegin', page.innerHTML);
+    page.innerHTML = html;
+    if (after) after();
+    leaf.style.height = oldH + 'px';
+    frames = [{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-35deg) translateZ(24px)', offset: 0.3 }, { transform: 'rotateY(-180deg)' }];
+    glow = [{ opacity: 0 }, { opacity: 1, offset: 0.45 }, { opacity: 1 }];
+    shadeFrames = [{ opacity: 0.9 }, { opacity: 0 }];
+  } else {
+    front.insertAdjacentHTML('afterbegin', html);
+    leaf.style.height = Math.max(oldH, 200) + 'px';
+    frames = [{ transform: 'rotateY(-180deg)' }, { transform: 'rotateY(-35deg) translateZ(24px)', offset: 0.7 }, { transform: 'rotateY(0deg)' }];
+    glow = [{ opacity: 1 }, { opacity: 1, offset: 0.55 }, { opacity: 0 }];
+    shadeFrames = [{ opacity: 0 }, { opacity: 0.9 }];
+  }
+  stage.appendChild(shade);
+  stage.appendChild(leaf);
+  const fsc = front.querySelector('.reg-scroll');
+  if (fsc && dir > 0) fsc.scrollLeft = sx;
+  const timing = { duration: 820, easing: 'cubic-bezier(.45,.05,.3,1)', fill: 'forwards' };
+  const anims = [leaf.animate(frames, timing), gloss.animate(glow, timing), shade.animate(shadeFrames, timing)];
+  stage._turn = anims;
+  anims[0].finished.catch(function () {}).then(function () {
+    if (dir < 0) {
+      page.innerHTML = html;
+      if (after) after();
+    }
+    leaf.remove(); shade.remove();
+    root.style.overflowX = keepX;
+    if (stage._turn === anims) stage._turn = null;
+  });
+}
+
+const REG_NAMES = { P: 'Present', HD: 'Half day', A: 'Absent', H: 'Holiday', WO: 'Weekly off', NC: 'No check-out' };
+
+function regLegend() {
+  return '<div class="reg-legend">' + ['P', 'HD', 'A', 'H', 'WO', 'NC'].map(function (c) {
+    return '<span><b class="code c-' + c + '">' + c + '</b>' + REG_NAMES[c] + '</span>';
+  }).join('') + '<span><i class="reg-mark-late" aria-hidden="true"></i>Late</span><span><i class="reg-mark-field" aria-hidden="true"></i>Field work</span></div>';
+}
+
+function regCellText(day, cell) {
+  const d = new Date(day.date + 'T12:00:00');
+  let t = day.dow + ' ' + day.day + ' ' + d.toLocaleString('en-IN', { month: 'short' }) + ': ';
+  if (!cell || !cell.c) return t + (day.holiday ? 'Holiday - ' + day.holiday : 'No record');
+  t += cell.now ? 'Working now' : REG_NAMES[cell.c] || cell.c;
+  if (day.holiday) t += ' (' + day.holiday + ')';
+  if (cell.off && cell.c === 'P') t += ', worked on day off';
+  if (cell.in) t += ' · In ' + fmtTime(cell.in);
+  if (cell.out) t += ' · Out ' + fmtTime(cell.out);
+  if (cell.w) t += ' · Worked ' + dur(cell.w);
+  if (cell.late) t += ' · Late ' + dur(cell.late);
+  if (cell.field) t += ' · Field work';
+  return t;
+}

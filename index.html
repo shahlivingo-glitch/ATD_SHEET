@@ -10,7 +10,7 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Attendance</title>
-<link rel="stylesheet" href="app.css?v=33">
+<link rel="stylesheet" href="app.css?v=35">
 </head>
 <body>
 
@@ -97,9 +97,28 @@
       </div>
       <ul class="timeline" id="timeline" style="margin-top:10px"></ul>
     </div>
+    <button class="btn ghost block" id="btn-register"><span id="reg-icon" aria-hidden="true" style="display:inline-flex;width:20px;height:20px"></span> My attendance register</button>
     <button class="btn ghost block install-btn hidden">Install app on this phone</button>
     <a class="btn ghost block android-dl hidden" href="https://github.com/shahlivingo-glitch/ATD_SHEET/releases/latest/download/Attendance.apk">Download Android app (with reminders)</a>
     <div class="brand-foot"><img src="tgra-mark.png" alt="">TGRA</div>
+  </div>
+</section>
+
+<section id="v-register" class="hidden">
+  <header class="topbar">
+    <button class="icon-btn" id="reg-back" aria-label="Back"></button>
+    <h1>My attendance register</h1>
+  </header>
+  <div class="wrap">
+    <div class="book-stage" id="my-stage">
+      <div class="book-page" id="my-page"><div class="empty"><span class="spinner"></span></div></div>
+    </div>
+    <div class="reg-nav">
+      <button class="turn-btn" id="my-prev" aria-label="Previous month"></button>
+      <b id="my-month" style="flex:1;text-align:center"></b>
+      <button class="turn-btn" id="my-next" aria-label="Next month"></button>
+    </div>
+    <p class="reg-info muted" id="my-info" aria-live="polite">Tap a day to see the times. Swipe the page to turn it.</p>
   </div>
 </section>
 
@@ -156,9 +175,9 @@
   <button class="btn" id="loader-retry">Try again</button>
 </div>
 
-<script src="config.js?v=33"></script>
-<script src="common.js?v=33"></script>
-<script src="employee.js?v=33"></script>
-<script src="native.js?v=33"></script>
+<script src="config.js?v=35"></script>
+<script src="common.js?v=35"></script>
+<script src="employee.js?v=35"></script>
+<script src="native.js?v=35"></script>
 </body>
 </html>
