@@ -1133,6 +1133,24 @@ setInterval(function () { if (!document.hidden && !$('#v-home').classList.contai
   const company = store.get('att_company');
   if (company) $('#login-company').textContent = company;
   tick();
+  const faM = /^#fa=([A-Za-z0-9_.=-]{20,3000})$/.exec(location.hash || '');
+  if (faM) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    show('v-login');
+    toast('Opening from Factory Apps...');
+    const t0 = Date.now();
+    api('faLogin', { ticket: faM[1] }).then(function (r) {
+      S.token = r.token;
+      store.set('att_token', r.token);
+      applyStatus(r, t0);
+      show('v-home');
+      renderUploadNote();
+    }).catch(function (e) {
+      toast(e.message, true);
+      if (S.token) { show('v-home'); startupRefresh(); renderUploadNote(); }
+    });
+    return;
+  }
   if (S.token) {
     show('v-home');
     $('#h-name').textContent = 'Loading...';

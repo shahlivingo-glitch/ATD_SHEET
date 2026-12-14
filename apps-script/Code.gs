@@ -1,4 +1,4 @@
-const VERSION = '2026-12-09.1';
+const VERSION = '2026-12-14.1';
 
 const SH = { EMP: 'Employees', PUNCH: 'Punches', LOC: 'Locations', SET: 'Settings', HOL: 'Holidays', ALERT: 'Alerts', OUT: 'Outside',
   CO: 'Companies', REQ: 'Requests' };
@@ -180,6 +180,8 @@ function ensureSheet_(ss, name, cols, textCols) {
 
 const ROUTES = {
   login: login_,
+  faLogin: faLogin_,
+  adminSetFaKey: adminSetFaKey_,
   status: status_,
   geocode: geocode_,
   punch: punch_,
@@ -1718,6 +1720,73 @@ function readEmployees_() {
     });
   }
   return out;
+}
+
+function faKey_() {
+  const k = String(settings_().FACTORY_APPS_KEY || '');
+  return k.length >= 32 ? k : '';
+}
+
+function faSame_(a, b) {
+  a = String(a);
+  b = String(b);
+  if (!a || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+function adminSetFaKey_(req) {
+  authAdmin_(req.token);
+  const key = String(req.key || '').trim();
+  if (key.length < 32 || key.length > 200 || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error('Bad key.');
+  if (String(settings_().FACTORY_APPS_KEY || '') !== key) setSetting_('FACTORY_APPS_KEY', key);
+  return { saved: true };
+}
+
+function faLogin_(req) {
+  const key = faKey_();
+  if (!key) throw new Error('Opening from Factory Apps is not set up for Attendance yet.');
+  const t = String(req.ticket || '').trim();
+  const dot = t.lastIndexOf('.');
+  if (dot < 1 || t.length > 3000) throw new Error('This Factory Apps link is not right. Open Attendance again from Factory Apps.');
+  const body = t.slice(0, dot);
+  const want = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(body, key)).replace(/=+$/, '');
+  if (!faSame_(t.slice(dot + 1), want)) throw new Error('This Factory Apps link is not right. Open Attendance again from Factory Apps.');
+  let p;
+  try {
+    let b = body;
+    while (b.length % 4) b += '=';
+    p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(b)).getDataAsString());
+  } catch (e) { throw new Error('This Factory Apps link is not right.'); }
+  const now = Date.now();
+  if (p.a !== 'attendance') throw new Error('This Factory Apps link is for another app.');
+  if (!(Number(p.x) > now) || Number(p.x) > now + 10 * 60000) throw new Error('This Factory Apps link is too old. Open Attendance again from Factory Apps.');
+  const c = cache_();
+  const k = 'fa_j_' + String(p.j || '').slice(0, 64);
+  if (!p.j || c.get(k)) throw new Error('This Factory Apps link was already used. Open Attendance again from Factory Apps.');
+  c.put(k, '1', 900);
+  let e = null;
+  if (p.acc) {
+    e = findEmployee_(p.acc);
+    if (!e) throw new Error('The Attendance login chosen for you in Factory Apps is removed. Ask the office.');
+  }
+  if (!e && p.at) e = findEmployee_(p.at);
+  const all = employees_();
+  const m10 = String(p.m || '').replace(/\D/g, '').slice(-10);
+  if (!e && m10.length === 10) {
+    const byPhone = all.filter(function (x) { return String(x.phone).replace(/\D/g, '').slice(-10) === m10; });
+    if (byPhone.length === 1) e = byPhone[0];
+  }
+  if (!e && p.n) {
+    const nm = String(p.n).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const byName = all.filter(function (x) { return String(x.name).toUpperCase().replace(/[^A-Z0-9]/g, '') === nm; });
+    if (byName.length === 1) e = byName[0];
+  }
+  if (!e) throw new Error('No single Attendance employee matches you. Ask the office to choose your Attendance login in Factory Apps.');
+  if (!e.active) throw new Error('Your account is inactive. Contact the office.');
+  const token = sign_({ r: 'emp', id: e.id, pv: hash_(e.pin), exp: Date.now() + 180 * 864e5 });
+  return Object.assign({ token: token }, statusFor_(e));
 }
 
 function findEmployee_(id) {
